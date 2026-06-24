@@ -56,6 +56,13 @@ def numeric_data(df):
     return data.dropna()
 
 
+def validate_columns(df, required, sheet_name=""):
+    missing = [c for c in required if c not in df.columns]
+    if missing:
+        st.error(f"Kolom tidak ditemukan di sheet '{sheet_name}': {', '.join(missing)}")
+        st.stop()
+
+
 def count_chart(df, column, title):
     fig, ax = plt.subplots(figsize=(8, 4.5))
     order = df[column].value_counts().index
@@ -110,15 +117,19 @@ def chi_square_analysis(df):
     return table, expected, stat, critical, p_value, dof, decision
 
 
-def anova_analysis(df):
-    if {"Region", "Sales_Volume"}.issubset(df.columns):
-        data = df[["Region", "Sales_Volume"]].copy()
+def anova_analysis(source_df):
+    if {"Region", "Sales_Volume"}.issubset(source_df.columns):
+        data = source_df[["Region", "Sales_Volume"]].copy()
     else:
-        data = df.melt(var_name="Region", value_name="Sales_Volume")
+        data = source_df.melt(var_name="Region", value_name="Sales_Volume")
 
     data["Sales_Volume"] = pd.to_numeric(data["Sales_Volume"], errors="coerce")
     data = data.dropna()
     groups = [group["Sales_Volume"].to_numpy() for _, group in data.groupby("Region")]
+
+    if len(groups) < 2:
+        st.warning("Dibutuhkan minimal 2 grup Region untuk ANOVA.")
+        return data, float("nan"), float("nan"), float("nan"), 0, 0, "Data tidak cukup"
 
     stat, p_value = f_oneway(*groups)
     df_between = data["Region"].nunique() - 1
@@ -175,6 +186,7 @@ def regression_chart(data, model):
 
 sheets = load_data()
 full_data = get_sheet(sheets, "FullData")
+validate_columns(full_data, ["Region", "Model", "Sales_Classification", *NUMERIC_COLUMNS], "FullData")
 chi_data = get_sheet(sheets, "Chi_Square")
 anova_data = get_sheet(sheets, "Anova")
 regression_sheet = get_sheet(sheets, "Regresi dan Korelasi")
@@ -203,11 +215,19 @@ with tab1:
 
     col1, col2 = st.columns(2)
     with col1:
-        st.pyplot(count_chart(filtered_data, "Region", "Distribusi Region"), use_container_width=True)
-        st.pyplot(count_chart(filtered_data, "Sales_Classification", "Distribusi Klasifikasi"), use_container_width=True)
+        fig = count_chart(filtered_data, "Region", "Distribusi Region")
+        st.pyplot(fig, use_container_width=True)
+        plt.close(fig)
+        fig = count_chart(filtered_data, "Sales_Classification", "Distribusi Klasifikasi")
+        st.pyplot(fig, use_container_width=True)
+        plt.close(fig)
     with col2:
-        st.pyplot(hist_chart(filtered_data, "Sales_Volume", "Distribusi Sales Volume"), use_container_width=True)
-        st.pyplot(count_chart(filtered_data, "Model", "Distribusi Model"), use_container_width=True)
+        fig = hist_chart(filtered_data, "Sales_Volume", "Distribusi Sales Volume")
+        st.pyplot(fig, use_container_width=True)
+        plt.close(fig)
+        fig = count_chart(filtered_data, "Model", "Distribusi Model")
+        st.pyplot(fig, use_container_width=True)
+        plt.close(fig)
 
 with tab2:
     st.header("Uji Statistik")
@@ -243,7 +263,9 @@ with tab2:
     col3.metric("P-value", p_value_text(anova_p))
     col4.metric("Keputusan", anova_decision)
 
-    st.pyplot(f_chart(f_stat, f_critical, df_between, df_within), use_container_width=True)
+    fig = f_chart(f_stat, f_critical, df_between, df_within)
+    st.pyplot(fig, use_container_width=True)
+    plt.close(fig)
     if anova_p < ALPHA:
         st.success("Terdapat perbedaan rata-rata Sales_Volume yang signifikan antar Region.")
     else:
@@ -264,6 +286,7 @@ with tab3:
         sns.heatmap(corr, annot=True, cmap="vlag", center=0, fmt=".3f", ax=ax)
         ax.set_title("Heatmap Korelasi")
         st.pyplot(fig, use_container_width=True)
+        plt.close(fig)
 
     st.write(f"Korelasi Price_USD dan Sales_Volume: {corr.loc['Price_USD', 'Sales_Volume']:.4f}")
     st.write(f"Korelasi Mileage_KM dan Sales_Volume: {corr.loc['Mileage_KM', 'Sales_Volume']:.4f}")
@@ -281,7 +304,9 @@ with tab3:
         f"{simple_model.params['const']:.4f} + "
         f"({simple_model.params['Price_USD']:.6f} x Price_USD)"
     )
-    st.pyplot(regression_chart(data, simple_model), use_container_width=True)
+    fig = regression_chart(data, simple_model)
+    st.pyplot(fig, use_container_width=True)
+    plt.close(fig)
 
     with st.expander("Detail Koefisien Regresi Berganda"):
         summary = pd.DataFrame(
